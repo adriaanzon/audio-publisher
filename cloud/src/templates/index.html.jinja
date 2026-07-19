@@ -50,8 +50,11 @@
         .status-processing { background: rgba(255, 149, 0, 0.1); color: #ff9500; }
         .status-error { background: rgba(255, 59, 48, 0.1); color: #ff3b30; }
         .recording-body { padding: 8px 24px 24px; }
-        .description { color: #424245; font-size: 0.9375em; line-height: 1.5; margin-bottom: 12px; }
-        .metadata-row { color: #86868b; font-size: 0.875em; display: flex; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 12px; }
+        .description { color: #424245; font-size: 0.9375em; line-height: 1.5; margin-bottom: 8px; }
+        .ai-note { color: #86868b; font-size: 0.75em; font-weight: 500; margin-bottom: 12px; }
+        .ai-note::before { content: "✦"; margin-right: 5px; }
+        .metadata-row { color: #86868b; font-size: 0.875em; display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+        .metadata-row span + span::before { content: "·"; margin-right: 8px; }
         .audio-row { display: flex; gap: 16px; align-items: center; margin-top: 12px; }
         audio { height: 40px; flex: 1; min-width: 0; }
         .download-btn {
@@ -81,6 +84,7 @@
             .summary-title { color: #f5f5f7; }
             .summary-date { color: #a1a1a6; }
             .description { color: #d2d2d7; }
+            .ai-note { color: #86868b; }
             .metadata-row { color: #a1a1a6; }
             .empty-state { color: #a1a1a6; }
             footer { color: #a1a1a6; }
@@ -125,10 +129,14 @@
                         {% if recording.description %}
                         <p class="description">{{ recording.description }}</p>
                         {% endif %}
+                        {% if recording.model and (recording.title or recording.description) %}
+                        <p class="ai-note">Show notes generated using {{ recording.model }}</p>
+                        {% endif %}
 
+                        {% if recording.title or recording.size or recording.suggested_cut %}
                         <div class="metadata-row">
                             {% if recording.title %}
-                            <span>Filename: {{ recording.name }}</span>
+                            <span>{{ recording.name }}</span>
                             {% endif %}
                             {% if recording.size %}
                             <span>{{ recording.size }}</span>
@@ -137,6 +145,7 @@
                             <span>Suggested cut: {{ recording.suggested_cut.start }} – {{ recording.suggested_cut.end }}</span>
                             {% endif %}
                         </div>
+                        {% endif %}
 
                         {% if recording.status == 'ready' %}
                         <div class="audio-row">

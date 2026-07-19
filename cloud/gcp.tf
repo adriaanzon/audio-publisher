@@ -65,11 +65,33 @@ resource "google_storage_bucket" "destination" {
   name                        = "${var.gcp_bucket_prefix}-normalized" # Every bucket name must be globally unique
   location                    = var.gcp_region
   uniform_bucket_level_access = true
+
+  # Expire recordings after 90 days. Scoped by suffix so index.html survives
+  # quiet stretches with no uploads.
+  lifecycle_rule {
+    condition {
+      age            = 90
+      matches_suffix = [".mp3", ".json"]
+    }
+    action {
+      type = "Delete"
+    }
+  }
 }
 resource "google_storage_bucket" "source" {
   name                        = "${var.gcp_bucket_prefix}-wav-source" # Every bucket name must be globally unique
   location                    = var.gcp_region
   uniform_bucket_level_access = true
+
+  # Expire stray WAV recordings after 90 days
+  lifecycle_rule {
+    condition {
+      age = 90
+    }
+    action {
+      type = "Delete"
+    }
+  }
 }
 
 # Make destination bucket publicly readable for the HTML listing and MP3 files
