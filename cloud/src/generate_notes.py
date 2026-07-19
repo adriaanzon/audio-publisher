@@ -138,8 +138,6 @@ def generate_notes(mp3_blob: storage.Blob) -> Notes:
             response_mime_type="application/json",
             response_schema=RESPONSE_SCHEMA,
         )
-        response = None
-        used_model = None
         for model in MODELS:
             try:
                 response = client.models.generate_content(
@@ -147,17 +145,15 @@ def generate_notes(mp3_blob: storage.Blob) -> Notes:
                     contents=[uploaded, prompt],
                     config=config,
                 )
-                used_model = model
-                break
             except genai_errors.ServerError:
                 logger.warning(
                     "Gemini %s unavailable, trying next model", model, exc_info=True
                 )
-        if response is None:
-            raise RuntimeError("All Gemini models unavailable")
-        if response.text is None:
-            raise ValueError("Gemini returned no text")
-        return _parse_notes(response.text, model=used_model)
+                continue
+            if response.text is None:
+                raise ValueError("Gemini returned no text")
+            return _parse_notes(response.text, model=model)
+        raise RuntimeError("All Gemini models unavailable")
     except Exception:
         logger.exception("Notes generation failed for %s", mp3_blob.name)
         return Notes.empty()
