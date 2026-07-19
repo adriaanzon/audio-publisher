@@ -8,7 +8,8 @@ from google.cloud import storage
 MAX_AUDIO_SIZE_BYTES = 100 * 1024 * 1024  # 100 MB
 
 DEFAULT_PROMPT_FILE = "prompts/sermon.md"
-MODELS = ("gemini-3-flash-preview", "gemini-2.5-flash")
+# Fallback (used on server errors) shuts down 2026-10-16; revisit then.
+MODELS = ("gemini-3.5-flash", "gemini-2.5-flash")
 
 
 @dataclass
@@ -32,6 +33,7 @@ class Notes:
     title: str | None
     description: str | None
     suggested_cut: SuggestedCut | None
+    model: str | None = None
 
     @classmethod
     def empty(cls) -> "Notes":
@@ -87,7 +89,7 @@ def _build_client() -> genai.Client:
     return genai.Client(api_key=api_key)
 
 
-def _parse_notes(raw: str) -> Notes:
+def _parse_notes(raw: str, model: str) -> Notes:
     data = json.loads(raw)
     cut_data = data.get("suggested_cut")
     cut = (
@@ -104,6 +106,7 @@ def _parse_notes(raw: str) -> Notes:
         title=data.get("title"),
         description=data.get("description"),
         suggested_cut=cut,
+        model=model,
     )
 
 
@@ -136,6 +139,7 @@ def generate_notes(mp3_blob: storage.Blob) -> Notes:
             response_schema=RESPONSE_SCHEMA,
         )
         response = None
+        used_model = None
         for model in MODELS:
             try:
                 response = client.models.generate_content(
@@ -143,6 +147,7 @@ def generate_notes(mp3_blob: storage.Blob) -> Notes:
                     contents=[uploaded, prompt],
                     config=config,
                 )
+                used_model = model
                 break
             except genai_errors.ServerError:
                 logger.warning(
@@ -152,7 +157,7 @@ def generate_notes(mp3_blob: storage.Blob) -> Notes:
             raise RuntimeError("All Gemini models unavailable")
         if response.text is None:
             raise ValueError("Gemini returned no text")
-        return _parse_notes(response.text)
+        return _parse_notes(response.text, model=used_model)
     except Exception:
         logger.exception("Notes generation failed for %s", mp3_blob.name)
         return Notes.empty()
@@ -172,6 +177,7 @@ def write_ready_json(bucket: storage.Bucket, base_name: str, notes: Notes) -> No
         "title": notes.title,
         "description": notes.description,
         "suggested_cut": notes.suggested_cut.to_dict() if notes.suggested_cut else None,
+        "model": notes.model,
     }
     blob = bucket.blob(f"{base_name}.json")
     blob.upload_from_string(json.dumps(payload), content_type="application/json")

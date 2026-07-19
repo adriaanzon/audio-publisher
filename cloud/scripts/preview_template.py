@@ -31,6 +31,7 @@ def index():
                 "description": "Een overdenking over de Emmaüsgangers en hoe we Jezus vaak niet herkennen wanneer Hij anders blijkt te zijn dan we verwachten.",
                 "suggested_cut": {"start": "00:12:34", "end": "00:58:10"},
                 "error_code": None,
+                "model": "gemini-3.5-flash",
             },
             {
                 "name": "R_20260330-100000.mp3",
@@ -42,6 +43,7 @@ def index():
                 "description": "Over rechtvaardigheid en schuldbesef in de gelijkenis van de farizeër en de tollenaar.",
                 "suggested_cut": None,
                 "error_code": None,
+                "model": "gemini-2.5-flash",
             },
             {
                 "name": "R_20260420-130000.mp3",

@@ -34,6 +34,7 @@ class TestBuildRecordings:
                 "title": "Wat als Jezus toch anders is? | Lukas 24 | Dennis",
                 "description": "Korte beschrijving.",
                 "suggested_cut": {"start": "00:10:00", "end": "00:55:00"},
+                "model": "gemini-3-flash-preview",
             },
             updated=datetime(2026, 4, 7, 10, 0, 0),
         )
@@ -51,6 +52,7 @@ class TestBuildRecordings:
         assert r.title.startswith("Wat als")
         assert r.description == "Korte beschrijving."
         assert r.suggested_cut == {"start": "00:10:00", "end": "00:55:00"}
+        assert r.model == "gemini-3-flash-preview"
 
     def test_processing_json_without_mp3(self):
         json_b = _json_blob(

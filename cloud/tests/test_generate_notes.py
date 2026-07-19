@@ -152,6 +152,7 @@ class TestGenerateNotes:
         assert result.suggested_cut == SuggestedCut(
             start="10:00", start_phrase="Goedemorgen", end="60:00", end_phrase="amen"
         )
+        assert result.model == generate_notes.MODELS[0]
         fake_client.files.delete.assert_called_once_with(name=uploaded.name)
 
     def test_returns_empty_on_api_exception(self, monkeypatch, tmp_path):
@@ -222,6 +223,7 @@ class TestGenerateNotes:
         result = generate_notes.generate_notes(self._blob())
 
         assert result.title == "Fallback title"
+        assert result.model == generate_notes.MODELS[1]
         assert fake_client.models.generate_content.call_count == 2
         models_called = [
             call.kwargs["model"]
@@ -254,7 +256,10 @@ class TestGenerateNotes:
         blob = self._blob()
         result = generate_notes.generate_notes(blob)
 
-        assert result == Notes.empty()
+        assert result.title is None
+        assert result.description is None
+        assert result.suggested_cut is None
+        assert result.model == generate_notes.MODELS[0]
 
 
 class TestWriteReadyJson:
@@ -274,6 +279,7 @@ class TestWriteReadyJson:
                 end="45:00",
                 end_phrase="amen",
             ),
+            model="gemini-3-flash-preview",
         )
         write_ready_json(bucket, "R_20260418-120000", notes)
 
@@ -290,6 +296,7 @@ class TestWriteReadyJson:
             "end": "45:00",
             "end_phrase": "amen",
         }
+        assert payload["model"] == "gemini-3-flash-preview"
         assert "completed_at" in payload
 
     def test_writes_nulls_when_notes_empty(self):
@@ -306,3 +313,4 @@ class TestWriteReadyJson:
         assert uploaded["title"] is None
         assert uploaded["description"] is None
         assert uploaded["suggested_cut"] is None
+        assert uploaded["model"] is None

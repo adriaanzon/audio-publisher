@@ -33,6 +33,7 @@ def main() -> int:
     print(f"title:         {notes.title}")
     print(f"description:   {notes.description}")
     print(f"suggested_cut: {notes.suggested_cut}")
+    print(f"model:         {notes.model}")
     return 0
 
 

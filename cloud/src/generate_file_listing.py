@@ -22,6 +22,7 @@ class Recording:
     title: str | None = None
     description: str | None = None
     suggested_cut: dict | None = None
+    model: str | None = None
 
     def to_template_dict(self) -> dict:
         return {
@@ -34,6 +35,7 @@ class Recording:
             "title": self.title,
             "description": self.description,
             "suggested_cut": self.suggested_cut,
+            "model": self.model,
         }
 
 
@@ -90,6 +92,7 @@ def build_recordings(
             title=payload.get("title"),
             description=payload.get("description"),
             suggested_cut=payload.get("suggested_cut"),
+            model=payload.get("model"),
         )
         if mp3_blob is not None:
             recording.url = mp3_blob.public_url
