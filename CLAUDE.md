@@ -37,8 +37,9 @@ The Station is an audio upload and processing system for recordings from a Behri
 #### Considerations
 
 - **Infrastructure as Code**: ALL infrastructure changes (creating/deleting resources, modifying IAM, bucket configurations, etc.) must be made via Terraform. Read-only operations (`gsutil ls`, `gcloud run services logs`, etc.) are fine to do via CLI tools. Do not hardcode credentials or resource names in application code; use environment variables or Terraform-managed secrets.
+- **Infrastructure vs. deployment**: Terraform owns the infrastructure (what exists and how it is configured); application releases are a separate concern handled by `make deploy` (which runs `gcloud run deploy`). Terraform deliberately ignores the running image and gcloud's client annotations via `ignore_changes` in `cloud/gcp.tf`, so releases don't show up as drift.
 - **Docker Image**: Automatically built and pushed to Docker Hub via GitHub Actions. The `dev` tag is built on every push to `master` that changes the `cloud/` directory. Release tags (e.g., `v1.2.3`) and `latest` are built when a GitHub release is published.
-- **Deployment**: Simply run `terraform apply` from the `cloud/` directory. The Cloud Run service pulls the image from Docker Hub (configurable via the `docker_image` variable, defaults to `docker.io/adriaanzon/audio-publisher:latest`).
+- **Deployment**: Push to `master`, wait for the Docker image build, then run `make deploy` from the repository root to roll a new Cloud Run revision. Infrastructure changes are applied separately with `make apply` (i.e. `terraform apply` in `cloud/`).
 - **Public Access**: Recordings are publicly accessible at `https://storage.googleapis.com/{destination-bucket}/index.html`
 
 #### Infrastructure (`cloud/gcp.tf`)

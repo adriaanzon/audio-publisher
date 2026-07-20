@@ -43,7 +43,9 @@ The Station consists of two parts: the physical upload station and the cloud ser
 
 ### Cloud
 
-The cloud services are deployed on Google Cloud Platform (GCP) using Terraform. Docker images are automatically built and pushed to Docker Hub when a new release is published.
+The cloud infrastructure is managed on Google Cloud Platform (GCP) using Terraform, while application releases are deployed with `make deploy`. Docker images are automatically built and pushed to Docker Hub on every push to `master` (the `dev` tag) and when a new release is published (version tags and `latest`).
+
+To release a new version of the application: push to `master`, wait for the Docker image build to finish, then run `make deploy` from the repository root. This creates a new Cloud Run revision that pulls the freshly built image. Terraform deliberately ignores which image revision is running (see the `lifecycle` block in `cloud/gcp.tf`), so infrastructure changes and application releases never interfere with each other.
 
 First of all, you need to configure the variables in `terraform.tfvars` in your local clone of the repository. You can use the [terraform.tfvars.example](terraform.tfvars.example) file as a starting point.
 
@@ -76,36 +78,29 @@ Before the first deploy, copy `raspberry_pi/ansible/vars.yml.example` to `raspbe
 Deploy the current working version of the watcher with Ansible:
 
 ```bash
-cd raspberry_pi/ansible
-ansible-playbook deploy.yml
+make deploy-pi
 ```
 
 The playbook detects the Pi's architecture, builds the binary with `cross` for the matching target (arm64 or armv7), and configures Raspberry Pi OS Lite.
 
 ## Development
 
+Common commands are collected in the root `Makefile`; run `make` to list them.
+
 ### Previewing the audio file listing
 
 To preview the audio file listing locally, you can use the following command:
 
 ```bash
-cd cloud
-uv run scripts/preview_template.py
+make preview
 ```
 
 ### Infrastructure (Terraform)
 
 ```bash
-cd cloud
-
-# Initialize Terraform
-terraform init
-
-# Plan changes
-terraform plan
-
-# Apply infrastructure
-terraform apply
+make init   # initialize Terraform (first time only)
+make plan   # show pending infrastructure changes
+make apply  # apply infrastructure changes
 ```
 
 ## License
