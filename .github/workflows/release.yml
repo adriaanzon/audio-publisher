@@ -8,6 +8,7 @@ on:
       - master
     paths:
       - 'cloud/**'
+      - '.github/workflows/release.yml'
 
 env:
   IMAGE_NAME: adriaanzon/audio-publisher
@@ -37,5 +38,7 @@ jobs:
         with:
           context: cloud
           push: true
+          # Cloud Run cannot pull an OCI index that carries an attestation manifest.
+          provenance: false
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
