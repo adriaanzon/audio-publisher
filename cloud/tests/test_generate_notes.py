@@ -126,6 +126,7 @@ class TestGenerateNotes:
 
         uploaded = Mock(name="uploaded-file")
         response = Mock()
+        response.model_version = "gemini-9.9-flash"
         response.text = _json.dumps(
             {
                 "title": "Gods Genade | 1 Korintiërs 1:1-9 | Dennis",
@@ -152,7 +153,7 @@ class TestGenerateNotes:
         assert result.suggested_cut == SuggestedCut(
             start="10:00", start_phrase="Goedemorgen", end="60:00", end_phrase="amen"
         )
-        assert result.model == generate_notes.MODELS[0]
+        assert result.model == "gemini-9.9-flash"
         fake_client.files.delete.assert_called_once_with(name=uploaded.name)
 
     def test_returns_empty_on_api_exception(self, monkeypatch, tmp_path):
@@ -202,8 +203,10 @@ class TestGenerateNotes:
         prompt_file = tmp_path / "sermon.md"
         prompt_file.write_text("Prompt text")
         monkeypatch.setenv("PROMPT_FILE", str(prompt_file))
+        monkeypatch.setattr(generate_notes, "MODELS", ("primary-model", "fallback-model"))
 
         response = Mock()
+        response.model_version = "fallback-model"
         response.text = _json.dumps(
             {
                 "title": "Fallback title",
@@ -223,13 +226,13 @@ class TestGenerateNotes:
         result = generate_notes.generate_notes(self._blob())
 
         assert result.title == "Fallback title"
-        assert result.model == generate_notes.MODELS[1]
+        assert result.model == "fallback-model"
         assert fake_client.models.generate_content.call_count == 2
         models_called = [
             call.kwargs["model"]
             for call in fake_client.models.generate_content.call_args_list
         ]
-        assert models_called == list(generate_notes.MODELS)
+        assert models_called == ["primary-model", "fallback-model"]
 
     def test_returns_empty_with_null_fields_pass_through(self, monkeypatch, tmp_path):
         from src import generate_notes
@@ -240,6 +243,7 @@ class TestGenerateNotes:
         monkeypatch.setenv("PROMPT_FILE", str(prompt_file))
 
         response = Mock()
+        response.model_version = generate_notes.MODELS[0]
         response.text = _json.dumps(
             {
                 "title": None,
@@ -259,6 +263,29 @@ class TestGenerateNotes:
         assert result.title is None
         assert result.description is None
         assert result.suggested_cut is None
+        assert result.model == generate_notes.MODELS[0]
+
+    def test_records_requested_model_when_response_has_no_version(
+        self, monkeypatch, tmp_path
+    ):
+        from src import generate_notes
+
+        monkeypatch.setenv("GEMINI_API_KEY", "test-key")
+        prompt_file = tmp_path / "sermon.md"
+        prompt_file.write_text("Prompt text")
+        monkeypatch.setenv("PROMPT_FILE", str(prompt_file))
+
+        response = Mock()
+        response.model_version = None
+        response.text = _json.dumps({"title": "T", "description": None, "suggested_cut": None})
+
+        fake_client = Mock()
+        fake_client.files.upload.return_value = Mock(name="uploaded")
+        fake_client.models.generate_content.return_value = response
+        monkeypatch.setattr(generate_notes, "_build_client", lambda: fake_client)
+
+        result = generate_notes.generate_notes(self._blob())
+
         assert result.model == generate_notes.MODELS[0]
 
 

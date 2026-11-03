@@ -8,8 +8,8 @@ from google.cloud import storage
 MAX_AUDIO_SIZE_BYTES = 100 * 1024 * 1024  # 100 MB
 
 DEFAULT_PROMPT_FILE = "prompts/sermon.md"
-# Fallback (used on server errors) shuts down 2026-10-16; revisit then.
-MODELS = ("gemini-3.5-flash", "gemini-2.5-flash")
+# Tried in order; the next one is used when the previous returns a server error.
+MODELS = ("gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash")
 
 
 @dataclass
@@ -152,7 +152,9 @@ def generate_notes(mp3_blob: storage.Blob) -> Notes:
                 continue
             if response.text is None:
                 raise ValueError("Gemini returned no text")
-            return _parse_notes(response.text, model=model)
+            # Google may serve a different model than requested when an alias
+            # is retired, so record the one the response reports.
+            return _parse_notes(response.text, model=response.model_version or model)
         raise RuntimeError("All Gemini models unavailable")
     except Exception:
         logger.exception("Notes generation failed for %s", mp3_blob.name)
