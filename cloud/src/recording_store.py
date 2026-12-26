@@ -62,6 +62,9 @@ def decide_claim(
     if processing and previous.updated and now - previous.updated < CLAIM_TTL:
         return Decision.BUSY, 0
     if state.get("error_code") == "zero_byte_file":
+        # A legacy error cannot identify which WAV was empty.
+        if state.get("source_generation") is None:
+            return Decision.PROCESS, 1
         return Decision.SKIP, 0
     attempt = state.get("attempt", 1) + 1
     if attempt > MAX_ATTEMPTS:
@@ -85,10 +88,9 @@ class RecordingFiles(Protocol):
 
 
 def claim(files: RecordingFiles) -> Marker | None:
-    if not files.current():
-        return None
+    # Snapshot the marker first so a newer claim invalidates our conditional write.
     previous = files.read_marker()
-    if files.published():
+    if not files.current() or files.published():
         return None
     now = datetime.now(UTC)
     decision, attempt = decide_claim(previous, files.generation, now)

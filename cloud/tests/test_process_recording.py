@@ -130,3 +130,39 @@ def test_completed_output_is_untouched(files):
     assert files.marker is None
     assert files.wav == b"wav"
     assert files.mp3 == b"existing"
+
+
+def test_stale_delivery_cannot_replace_newer_claim(files, monkeypatch):
+    newer = Marker(
+        {"status": "processing", "source_generation": 43, "attempt": 2},
+        8,
+        datetime.now(UTC),
+    )
+
+    def read_after_replacement():
+        files.source_generation = 43
+        files.marker = newer
+        return newer
+
+    monkeypatch.setattr(files, "read_marker", read_after_replacement)
+    assert claim(files) is None
+    assert files.marker is newer
+
+
+@pytest.mark.parametrize("wav", [b"wav", b""])
+def test_legacy_zero_byte_error_is_rechecked_once(files, wav):
+    files.wav = wav
+    files.marker = Marker(
+        {"status": "error", "error_code": "zero_byte_file"}, 7, datetime.now(UTC)
+    )
+    workflow.process_recording(files)
+    checked = files.marker
+    assert checked.payload["source_generation"] == 42
+    assert checked.payload["attempt"] == 1
+    if wav:
+        assert files.mp3 == b"mp3"
+    else:
+        assert checked.payload["error_code"] == "zero_byte_file"
+        assert files.wav == b""
+    workflow.process_recording(files)
+    assert files.marker is checked
