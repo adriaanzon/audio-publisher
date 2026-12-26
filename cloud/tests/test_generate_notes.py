@@ -203,12 +203,9 @@ class TestGenerateNotes:
         prompt_file = tmp_path / "sermon.md"
         prompt_file.write_text("Prompt text")
         monkeypatch.setenv("PROMPT_FILE", str(prompt_file))
-        monkeypatch.setattr(
-            generate_notes, "MODELS", ("primary-model", "fallback-model")
-        )
 
         response = Mock()
-        response.model_version = "fallback-model"
+        response.model_version = "gemini-3.6-flash"
         response.text = _json.dumps(
             {
                 "title": "Fallback title",
@@ -222,19 +219,26 @@ class TestGenerateNotes:
         )
         fake_client = Mock()
         fake_client.files.upload.return_value = Mock(name="uploaded")
-        fake_client.models.generate_content.side_effect = [server_error, response]
+        fake_client.models.generate_content.side_effect = [
+            server_error,
+            server_error,
+            response,
+        ]
         monkeypatch.setattr(generate_notes, "_build_client", lambda: fake_client)
 
         result = generate_notes.generate_notes(self._blob())
 
         assert result.title == "Fallback title"
-        assert result.model == "fallback-model"
-        assert fake_client.models.generate_content.call_count == 2
+        assert result.model == "gemini-3.6-flash"
         models_called = [
             call.kwargs["model"]
             for call in fake_client.models.generate_content.call_args_list
         ]
-        assert models_called == ["primary-model", "fallback-model"]
+        assert models_called == [
+            "gemini-4-hydrogen",
+            "gemini-3.8-flash",
+            "gemini-3.6-flash",
+        ]
 
     def test_returns_empty_with_null_fields_pass_through(self, monkeypatch, tmp_path):
         from src import generate_notes

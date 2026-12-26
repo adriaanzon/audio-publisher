@@ -8,7 +8,7 @@ MAX_AUDIO_SIZE_BYTES = 100 * 1024 * 1024  # 100 MB
 
 DEFAULT_PROMPT_FILE = "prompts/sermon.md"
 # Tried in order; the next one is used when the previous returns a server error.
-MODELS = ("gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash")
+MODELS = ("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.6-flash")
 
 
 @dataclass
