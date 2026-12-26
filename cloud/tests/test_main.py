@@ -127,3 +127,22 @@ class TestDestinationMp3Routing:
         gen_notes.assert_called_once_with(mp3_blob)
         write_ready.assert_called_once_with(bucket, "R_20260418", notes)
         gen_listing.assert_called_once_with("dst-bucket")
+
+
+def test_active_worker_keeps_delivery_pending(monkeypatch):
+    from src import main
+
+    worker = Mock(side_effect=main.ProcessingBusy)
+    monkeypatch.setattr(main, "normalize", worker)
+    response = main.app.test_client().post(
+        "/",
+        headers={
+            "ce-specversion": "1.0",
+            "ce-id": "delivery",
+            "ce-source": "//storage.googleapis.com/projects/_/buckets/src-bucket",
+            "ce-type": "google.cloud.storage.object.v1.finalized",
+        },
+        json={"bucket": "src-bucket", "name": "test.wav", "generation": "42"},
+    )
+    assert response.status_code == 503
+    worker.assert_called_once_with("src-bucket", "test.wav", "dst-bucket", 42)

@@ -138,3 +138,17 @@ class TestBuildRecordings:
         )
 
         assert [r.name for r in result] == ["R_new.mp3", "R_old.mp3"]
+
+
+def test_failed_normalization_without_mp3():
+    from src.generate_file_listing import render_listing_page
+
+    marker = _json_blob(
+        "test.json",
+        {"status": "error", "error_code": "normalization_failed"},
+        datetime(2026, 12, 25),
+    )
+    html = render_listing_page(build_recordings({"test.json": marker}, {}))
+    assert "test.mp3" in html
+    assert ">Failed</span>" in html
+    assert ">Processing</span>" not in html

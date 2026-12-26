@@ -1,121 +1,97 @@
 import json
+import logging
 import subprocess
 import tempfile
-from dataclasses import dataclass
-from datetime import datetime
-from enum import Enum
+from datetime import UTC, datetime, timedelta
 from os.path import basename, splitext
 from pathlib import Path
 
+from google.api_core.exceptions import PreconditionFailed
 from google.cloud import storage
+from google.cloud.storage.retry import (
+    DEFAULT_RETRY,
+    ConditionalRetryPolicy,
+    is_generation_specified,
+)
 
 
-class ProcessingStatus(Enum):
-    ALREADY_COMPLETE = "already_complete"
-    IN_PROGRESS = "in_progress"
-    READY_TO_PROCESS = "ready_to_process"
+# Match the Cloud Run request timeout in gcp.tf.
+CLAIM_TTL = timedelta(minutes=15)
+MAX_ATTEMPTS = 3
+UPLOAD_RETRY = ConditionalRetryPolicy(
+    DEFAULT_RETRY.with_timeout(240), is_generation_specified, ["query_params"]
+)
 
 
-@dataclass
-class ProcessingJob:
-    """Represents a normalization job with all necessary paths and identifiers."""
-
-    source_bucket: str
-    source_object: str
-    destination_bucket: str
-    base_name: str
-    output_filename: str
-    placeholder_filename: str
-
-    @classmethod
-    def from_source(
-        cls, source_bucket: str, source_object: str, destination_bucket: str
-    ):
-        base_name = splitext(basename(source_object))[0]
-        return cls(
-            source_bucket=source_bucket,
-            source_object=source_object,
-            destination_bucket=destination_bucket,
-            base_name=base_name,
-            output_filename=f"{base_name}.mp3",
-            placeholder_filename=f"{base_name}.json",
-        )
+class ProcessingBusy(Exception):
+    """Keep the Eventarc delivery pending until the active worker finishes."""
 
 
-def check_processing_status(
-    job: ProcessingJob, storage_client: storage.Client
-) -> ProcessingStatus:
-    """Check if the file has already been processed or is currently being processed."""
-    bucket = storage_client.bucket(job.destination_bucket)
-    output_blob = bucket.blob(job.output_filename)
-    placeholder_blob = bucket.blob(job.placeholder_filename)
+def claim_job(
+    bucket: storage.Bucket,
+    output: storage.Blob,
+    marker_name: str,
+    source_object: str,
+    generation: int,
+):
+    """Acquire the marker atomically. A fresh delivery can reclaim an abandoned job."""
+    previous = bucket.get_blob(marker_name)
+    if output.exists():
+        return None
 
-    if output_blob.exists():
-        print(
-            f"Output already exists: gs://{job.destination_bucket}/{job.output_filename} - skipping processing"
-        )
-        return ProcessingStatus.ALREADY_COMPLETE
+    now = datetime.now(UTC)
+    attempt = 1
+    if previous:
+        state = json.loads(previous.download_as_text())
+        if state["status"] == "ready":
+            return None
+        if state.get("source_generation", generation) == generation:
+            if (
+                state["status"] == "processing"
+                and previous.updated
+                and now - previous.updated < CLAIM_TTL
+            ):
+                raise ProcessingBusy
+            if state.get("error_code") == "zero_byte_file":
+                return None
+            attempt = state.get("attempt", 1) + 1
+            if attempt > MAX_ATTEMPTS:
+                if state["status"] == "processing":
+                    mark_failed(previous, state, "worker_timeout")
+                return None
 
-    if placeholder_blob.exists():
-        print(
-            f"Processing already in progress: gs://{job.destination_bucket}/{job.placeholder_filename} - skipping duplicate"
-        )
-        return ProcessingStatus.IN_PROGRESS
-
-    return ProcessingStatus.READY_TO_PROCESS
-
-
-def create_processing_placeholder(job: ProcessingJob, storage_client: storage.Client):
-    """Create a JSON placeholder file to indicate processing has started."""
-    bucket = storage_client.bucket(job.destination_bucket)
-    placeholder_blob = bucket.blob(job.placeholder_filename)
-
-    print(
-        f"Creating processing placeholder: gs://{job.destination_bucket}/{job.placeholder_filename}"
-    )
-    placeholder_data = {
+    marker = bucket.blob(marker_name)
+    state = {
         "status": "processing",
-        "source_file": job.source_object,
-        "started_at": datetime.utcnow().isoformat() + "Z",
+        "source_file": source_object,
+        "source_generation": generation,
+        "started_at": now.isoformat(),
+        "attempt": attempt,
     }
-    placeholder_blob.upload_from_string(
-        json.dumps(placeholder_data), content_type="application/json"
+    try:
+        marker.upload_from_string(
+            json.dumps(state),
+            content_type="application/json",
+            if_generation_match=previous.generation if previous else 0,
+        )
+    except PreconditionFailed as exc:
+        raise ProcessingBusy from exc
+    return marker, state
+
+
+def mark_failed(marker: storage.Blob, state: dict, code: str):
+    # Never overwrite a newer claim or the notes handler's ready JSON.
+    failure = dict(
+        state, status="error", error_code=code, failed_at=datetime.now(UTC).isoformat()
     )
-
-
-def mark_processing_failed(
-    job: ProcessingJob, error_code: str, storage_client: storage.Client
-):
-    """Update the placeholder with error information."""
-    bucket = storage_client.bucket(job.destination_bucket)
-    placeholder_blob = bucket.blob(job.placeholder_filename)
-
-    print(f"ERROR: Marking job as failed with error_code={error_code}")
-    error_data = {
-        "status": "error",
-        "error_code": error_code,
-        "source_file": job.source_object,
-        "started_at": datetime.utcnow().isoformat() + "Z",
-        "failed_at": datetime.utcnow().isoformat() + "Z",
-    }
-    placeholder_blob.upload_from_string(
-        json.dumps(error_data), content_type="application/json"
-    )
-    print(
-        f"Updated placeholder with error status: gs://{job.destination_bucket}/{job.placeholder_filename}"
-    )
-
-
-def download_source_file(
-    job: ProcessingJob, destination_path: Path, storage_client: storage.Client
-):
-    """Download the source WAV file from GCS to local disk."""
-    print(
-        f"Downloading gs://{job.source_bucket}/{job.source_object} to {destination_path}"
-    )
-    bucket = storage_client.bucket(job.source_bucket)
-    blob = bucket.blob(job.source_object)
-    blob.download_to_filename(destination_path)
+    try:
+        marker.upload_from_string(
+            json.dumps(failure),
+            content_type="application/json",
+            if_generation_match=marker.generation,
+        )
+    except PreconditionFailed:
+        logging.info("Marker already replaced for %s", marker.name)
 
 
 def normalize_audio_file(source_path: Path, output_path: Path):
@@ -135,74 +111,55 @@ def normalize_audio_file(source_path: Path, output_path: Path):
     )
 
 
-def upload_result_and_cleanup(
-    job: ProcessingJob, output_path: Path, storage_client: storage.Client
-):
-    """Upload the normalized MP3 and delete the source WAV. The processing placeholder
-    is intentionally left in place — main.py's MP3 handler overwrites it with the
-    final `ready` JSON after notes generation."""
-    bucket = storage_client.bucket(job.destination_bucket)
-
-    # Upload MP3
-    output_blob = bucket.blob(job.output_filename)
-    print(
-        f"Uploading {output_path} to gs://{job.destination_bucket}/{job.output_filename}"
-    )
-    output_blob.upload_from_filename(output_path)
-
-    # Delete source WAV
-    source_bucket = storage_client.bucket(job.source_bucket)
-    source_blob = source_bucket.blob(job.source_object)
-    print(f"Deleting source file: gs://{job.source_bucket}/{job.source_object}")
-    source_blob.delete()
-
-    print(
-        f"Successfully normalized and uploaded: gs://{job.destination_bucket}/{job.output_filename}"
+def upload_mp3(blob: storage.Blob, path: Path):
+    blob.chunk_size = 8 * 1024 * 1024
+    blob.upload_from_filename(
+        path,
+        content_type="audio/mpeg",
+        if_generation_match=0,
+        timeout=180,
+        retry=UPLOAD_RETRY,
+        checksum="crc32c",
     )
 
 
-def normalize(source_bucket: str, source_object: str, destination_bucket: str) -> str:
-    """
-    Download WAV file from Cloud Storage, normalize it with FFmpeg, and upload the MP3 result.
+def normalize(
+    source_bucket: str, source_object: str, destination_bucket: str, generation: int
+) -> str:
+    client = storage.Client()
+    base = splitext(basename(source_object))[0]
+    bucket = client.bucket(destination_bucket)
+    output_name = f"{base}.mp3"
+    output = bucket.blob(output_name)
+    source = client.bucket(source_bucket).get_blob(source_object)
+    if source is None or source.generation != generation:
+        # A late delivery for a deleted or replaced WAV.
+        return output_name
 
-    Args:
-        source_bucket: Name of the GCS bucket containing the source WAV file
-        source_object: Object name (path) of the source WAV file
-        destination_bucket: Name of the GCS bucket to upload the normalized MP3
+    claim = claim_job(bucket, output, f"{base}.json", source_object, generation)
+    if claim is None:
+        return output_name
+    marker, state = claim
+    try:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir) / "source.wav"
+            source.download_to_filename(path, if_generation_match=generation)
+            if path.stat().st_size == 0:
+                mark_failed(marker, state, "zero_byte_file")
+                return output_name
+            result = Path(tmpdir) / output_name
+            normalize_audio_file(path, result)
+            upload_mp3(output, result)
+    except Exception:
+        logging.exception(
+            "Normalization attempt %s failed for %s", state["attempt"], source_object
+        )
+        # A lost response can mean the MP3 was committed despite the exception.
+        if not output.exists():
+            mark_failed(marker, state, "normalization_failed")
+            raise
+        return output_name
 
-    Returns:
-        The object name of the uploaded MP3 file
-    """
-    storage_client = storage.Client()
-    job = ProcessingJob.from_source(source_bucket, source_object, destination_bucket)
-
-    # Check if already processed or in progress
-    status = check_processing_status(job, storage_client)
-    if status != ProcessingStatus.READY_TO_PROCESS:
-        return job.output_filename
-
-    # Mark as processing
-    create_processing_placeholder(job, storage_client)
-
-    # Process in temporary directory
-    with tempfile.TemporaryDirectory() as tmpdir:
-        source_path = Path(tmpdir) / "source.wav"
-        download_source_file(job, source_path, storage_client)
-
-        # Validate file size
-        if source_path.stat().st_size == 0:
-            print(
-                f"ERROR: Source file is 0 bytes (corrupted): gs://{source_bucket}/{source_object}"
-            )
-            mark_processing_failed(job, "zero_byte_file", storage_client)
-            # Don't delete source file - might want to investigate
-            return job.output_filename
-
-        # Normalize audio
-        output_path = Path(tmpdir) / job.output_filename
-        normalize_audio_file(source_path, output_path)
-
-        # Upload and cleanup
-        upload_result_and_cleanup(job, output_path, storage_client)
-
-    return job.output_filename
+    # A replacement WAV must survive cleanup of an older delivery.
+    source.delete(if_generation_match=generation)
+    return output_name

@@ -7,7 +7,7 @@ from google.cloud import storage
 
 from generate_file_listing import generate_file_listing
 from generate_notes import generate_notes, write_ready_json
-from normalize import normalize
+from normalize import ProcessingBusy, normalize
 
 app = Flask(__name__)
 
@@ -60,7 +60,15 @@ def handle_event():
 
     if bucket_name == SOURCE_BUCKET:
         print(f"Normalizing audio file: {object_name}")
-        normalize(bucket_name, object_name, DESTINATION_BUCKET)
+        try:
+            normalize(
+                bucket_name,
+                object_name,
+                DESTINATION_BUCKET,
+                int(event.data["generation"]),
+            )
+        except ProcessingBusy:
+            return "Normalization already in progress", 503
         return f"Normalized {object_name}", 200
 
     if bucket_name == DESTINATION_BUCKET:
