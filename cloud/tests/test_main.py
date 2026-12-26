@@ -133,7 +133,8 @@ def test_active_worker_keeps_delivery_pending(monkeypatch):
     from src import main
 
     worker = Mock(side_effect=main.ProcessingBusy)
-    monkeypatch.setattr(main, "normalize", worker)
+    monkeypatch.setattr(main, "_storage_client", Mock())
+    monkeypatch.setattr(main, "process_recording", worker)
     response = main.app.test_client().post(
         "/",
         headers={
@@ -145,4 +146,6 @@ def test_active_worker_keeps_delivery_pending(monkeypatch):
         json={"bucket": "src-bucket", "name": "test.wav", "generation": "42"},
     )
     assert response.status_code == 503
-    worker.assert_called_once_with("src-bucket", "test.wav", "dst-bucket", 42)
+    worker.assert_called_once()
+    files = worker.call_args.args[0]
+    assert (files.name, files.generation) == ("test.wav", 42)

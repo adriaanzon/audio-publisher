@@ -1,4 +1,3 @@
-import json
 import os
 
 from cloudevents.http import from_http
@@ -6,8 +5,14 @@ from flask import Flask, request
 from google.cloud import storage
 
 from generate_file_listing import generate_file_listing
-from generate_notes import generate_notes, write_ready_json
-from normalize import ProcessingBusy, normalize
+from generate_notes import generate_notes
+from process_recording import process_recording
+from recording_store import (
+    GcsRecordingFiles,
+    ProcessingBusy,
+    recording_status,
+    write_ready_json,
+)
 
 app = Flask(__name__)
 
@@ -19,16 +24,6 @@ def _storage_client() -> storage.Client:
     return storage.Client()
 
 
-def _json_status(bucket: storage.Bucket, base_name: str) -> str | None:
-    blob = bucket.blob(f"{base_name}.json")
-    if not blob.exists():
-        return None
-    try:
-        return json.loads(blob.download_as_text()).get("status")
-    except Exception:
-        return None
-
-
 def handle_destination_mp3(object_name: str) -> None:
     """Run notes generation when a destination-bucket MP3 isn't already `ready`,
     then always regenerate the listing."""
@@ -36,7 +31,7 @@ def handle_destination_mp3(object_name: str) -> None:
     client = _storage_client()
     bucket = client.bucket(DESTINATION_BUCKET)
 
-    status = _json_status(bucket, base_name)
+    status = recording_status(bucket, base_name)
     if status == "ready":
         print(f"{object_name}: JSON already ready, skipping notes generation")
     else:
@@ -60,13 +55,15 @@ def handle_event():
 
     if bucket_name == SOURCE_BUCKET:
         print(f"Normalizing audio file: {object_name}")
+        client = _storage_client()
+        files = GcsRecordingFiles(
+            client.bucket(bucket_name),
+            client.bucket(DESTINATION_BUCKET),
+            object_name,
+            int(event.data["generation"]),
+        )
         try:
-            normalize(
-                bucket_name,
-                object_name,
-                DESTINATION_BUCKET,
-                int(event.data["generation"]),
-            )
+            process_recording(files)
         except ProcessingBusy:
             return "Normalization already in progress", 503
         return f"Normalized {object_name}", 200

@@ -1,4 +1,3 @@
-import json
 import logging
 from dataclasses import dataclass
 from datetime import datetime
@@ -7,6 +6,8 @@ from pathlib import Path
 from google.cloud import storage
 from humanize import naturalsize
 from jinja2 import Environment, FileSystemLoader
+
+from recording_store import read_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -56,13 +57,6 @@ def list_bucket_files(
     return mp3_files, json_files
 
 
-def _parse_json_payload(blob: storage.Blob) -> dict:
-    try:
-        return json.loads(blob.download_as_text())
-    except Exception:
-        return {"status": "processing"}
-
-
 def build_recordings(
     json_files: dict[str, storage.Blob],
     mp3_files: dict[str, storage.Blob],
@@ -75,7 +69,7 @@ def build_recordings(
         base = json_name[: -len(".json")]
         mp3_name = f"{base}.mp3"
         mp3_blob = mp3_files.get(mp3_name)
-        payload = _parse_json_payload(json_blob)
+        payload = read_metadata(json_blob)
         status = payload.get("status", "processing")
 
         if status == "ready" and mp3_blob is None:
