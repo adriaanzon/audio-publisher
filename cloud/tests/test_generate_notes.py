@@ -203,7 +203,9 @@ class TestGenerateNotes:
         prompt_file = tmp_path / "sermon.md"
         prompt_file.write_text("Prompt text")
         monkeypatch.setenv("PROMPT_FILE", str(prompt_file))
-        monkeypatch.setattr(generate_notes, "MODELS", ("primary-model", "fallback-model"))
+        monkeypatch.setattr(
+            generate_notes, "MODELS", ("primary-model", "fallback-model")
+        )
 
         response = Mock()
         response.model_version = "fallback-model"
@@ -277,7 +279,9 @@ class TestGenerateNotes:
 
         response = Mock()
         response.model_version = None
-        response.text = _json.dumps({"title": "T", "description": None, "suggested_cut": None})
+        response.text = _json.dumps(
+            {"title": "T", "description": None, "suggested_cut": None}
+        )
 
         fake_client = Mock()
         fake_client.files.upload.return_value = Mock(name="uploaded")
